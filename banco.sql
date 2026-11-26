@@ -17,6 +17,15 @@ CREATE TABLE `usuario` (
     `data_cadastro` DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE `recuperacao_senha` (
+    `id_recuperacao` INT AUTO_INCREMENT PRIMARY KEY,
+    `id_usuario` INT NOT NULL,
+    `token_hash` CHAR(64) NOT NULL UNIQUE,
+    `expira_em` DATETIME NOT NULL,
+    `data_criacao` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`id_usuario`) REFERENCES `usuario`(`id_usuario`) ON DELETE CASCADE
+);
+
 CREATE TABLE `turma` (
     `id_turma` INT AUTO_INCREMENT PRIMARY KEY,
     `nome` VARCHAR(50) NOT NULL,

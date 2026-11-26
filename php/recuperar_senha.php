@@ -1,6 +1,7 @@
 <?php
 session_start();
 require __DIR__ . '/../includes/conexao.php';
+require_once __DIR__ . '/../email/email.php';
 
 $enviado = false;
 $erro = '';
@@ -13,19 +14,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $erro = 'Digite um e-mail válido.';
     } else {
-        $stmt = $conexao->prepare('SELECT id_usuario FROM usuario WHERE email = ? AND ativo = 1 LIMIT 1');
+        $stmt = $conexao->prepare('SELECT id_usuario, nome FROM usuario WHERE email = ? AND ativo = 1 LIMIT 1');
         $stmt->bind_param('s', $email);
         $stmt->execute();
         $result = $stmt->get_result();
-
-        if ($result->num_rows === 1) {
-            // Demonstração: a conta é validada no banco, mas nenhum e-mail é enviado de verdade.
-            $enviado = true;
-        } else {
-            $erro = 'Não encontramos nenhuma conta ativa cadastrada com esse e-mail.';
-        }
-
+        $usuario = $result->fetch_assoc();
         $stmt->close();
+
+        if ($usuario) {
+            $token = bin2hex(random_bytes(32));
+            $tokenHash = hash('sha256', $token);
+
+            $stmt = $conexao->prepare('DELETE FROM recuperacao_senha WHERE id_usuario = ?');
+            $stmt->bind_param('i', $usuario['id_usuario']);
+            $stmt->execute();
+            $stmt->close();
+
+            $stmt = $conexao->prepare('INSERT INTO recuperacao_senha (id_usuario, token_hash, expira_em) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))');
+            $stmt->bind_param('is', $usuario['id_usuario'], $tokenHash);
+            $stmt->execute();
+            $stmt->close();
+
+            try {
+                $link = rtrim(APP_BASE_URL, '/') . '/php/redefinir_senha.php?token=' . rawurlencode($token);
+                enviarEmail($email, $usuario['nome'], $link);
+                $enviado = true;
+            } catch (Throwable $e) {
+                $stmt = $conexao->prepare('DELETE FROM recuperacao_senha WHERE token_hash = ?');
+                $stmt->bind_param('s', $tokenHash);
+                $stmt->execute();
+                $stmt->close();
+
+                error_log('Falha ao enviar email de recuperação: ' . $e->getMessage());
+                $erro = 'Não foi possível enviar as instruções agora. Verifique a configuração do serviço de e-mail e tente novamente.';
+            }
+        } else {
+            $enviado = true;
+        }
     }
 }
 ?>
@@ -46,8 +71,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <section class="visual" aria-label="Instituto Atlas"><div class="visual-top"><a class="brand" href="../index.html"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#fff" d="M26 5h12L61 59H46L32 25 17 59H3z"/><path fill="#7654d8" d="M7 58C19 41 31 31 52 24c-15 11-23 21-30 34z"/><path fill="#fff" d="M6 55c15-16 29-24 48-29-17 8-30 18-40 29z"/><path fill="#b79aff" d="m54 8 2.4 5.6L62 16l-5.6 2.4L54 24l-2.4-5.6L46 16l5.6-2.4z"/></svg><span class="brand-text"><span>INSTITUTO</span><strong>ATLAS</strong></span></a><a class="back" href="login.php">← Voltar ao login</a></div><div class="visual-content"><span class="eyebrow">Portal escolar</span><h1>Recupere seu<br><em>acesso.</em></h1><p>Informe o e-mail vinculado à sua conta para receber as instruções de redefinição de senha.</p></div><div class="visual-foot">Instituto Atlas · Ensino Médio<br>Conhecimento que abre novos caminhos.</div></section>
 <section class="access"><div><div class="card"><div class="card-brand"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#192b49" d="M26 5h12L61 59H46L32 25 17 59H3z"/><path fill="#7654d8" d="M7 58C19 41 31 31 52 24c-15 11-23 21-30 34z"/><path fill="#fff" d="M6 55c15-16 29-24 48-29-17 8-30 18-40 29z"/><path fill="#7654d8" d="m54 8 2.4 5.6L62 16l-5.6 2.4L54 24l-2.4-5.6L46 16l5.6-2.4z"/></svg><span class="brand-text"><span>INSTITUTO</span><strong>ATLAS</strong></span></div>
 <?php if ($enviado): ?>
-<div class="mail-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="m4 6 8 6 8-6"/></svg></div><h2>Confira seu e-mail</h2><p class="sub">Enviamos as instruções para redefinir sua senha.</p><div class="success" role="status"><strong>E-mail enviado!</strong>Enviamos as instruções de recuperação para <b><?php echo htmlspecialchars($email, ENT_QUOTES, 'UTF-8'); ?></b>.</div><a class="return" href="login.php">← Voltar para o login</a>
+<div class="mail-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="m4 6 8 6 8-6"/></svg></div><h2>Confira seu e-mail</h2><p class="sub">Se houver uma conta ativa associada a esse endereço, enviaremos um link para redefinir sua senha.</p><a class="return" href="login.php">← Voltar para o login</a>
 <?php else: ?>
-<h2>Esqueceu sua senha?</h2><p class="sub">Sem problema. Digite o e-mail cadastrado no portal e enviaremos as instruções para você.</p><?php if ($erro !== ''): ?><div class="error" role="alert"><?php echo htmlspecialchars($erro, ENT_QUOTES, 'UTF-8'); ?></div><?php endif; ?><form method="POST" action=""><div class="field"><label for="email">E-mail</label><input id="email" type="email" name="email" placeholder="seuemail@exemplo.com" autocomplete="email" required value="<?php echo htmlspecialchars($email, ENT_QUOTES, 'UTF-8'); ?>"></div><button class="submit" type="submit">Enviar instruções →</button></form><a class="return" href="login.php">← Voltar para o login</a>
+<h2>Esqueceu sua senha?</h2><p class="sub">Sem problema. Digite o e-mail cadastrado no portal e enviaremos as instruções para você.</p><?php if ($erro !== ''): ?><div class="error" role="alert"><?php echo htmlspecialchars($erro, ENT_QUOTES, 'UTF-8'); ?></div><?php endif; ?><form method="POST" action=""><div class="field"><label for="email">E-mail</label><input id="email" type="email" name="email" placeholder="seuemail@exemplo.com" autocomplete="email" required value="<?php echo htmlspecialchars($email, ENT_QUOTES, 'UTF-8'); ?>"></div><button class="submit" type="submit">Enviar link de recuperação →</button></form><a class="return" href="login.php">← Voltar para o login</a>
 <?php endif; ?>
 </div><p class="copyright">© <?php echo date('Y'); ?> Instituto Atlas · Projeto escolar fictício</p></div></section></main></body></html>
